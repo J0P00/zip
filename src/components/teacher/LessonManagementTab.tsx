@@ -642,19 +642,40 @@ export default function LessonManagementTab({ theme = 'light' }: LessonManagemen
       return matchSearch && matchStatus;
     });
 
+    const statusRank = (status?: string): number => {
+      const s = normalizeLessonStatus(status);
+      if (s === 'draft') return 0; // Always pin drafts to the very top
+      if (s === 'published') return 1;
+      return 2; // archived
+    };
+
     return [...matched].sort((a, b) => {
+      const aRank = statusRank(a.status);
+      const bRank = statusRank(b.status);
+      if (aRank !== bRank) return aRank - bRank;
+
+      // Multiple drafts: always sort by most recently updated/created first
+      if (aRank === 0 && bRank === 0) {
+        const aTime = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+        const bTime = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+        if (bTime !== aTime) return bTime - aTime;
+        const seqDesc = (b.sequence || 0) - (a.sequence || 0);
+        if (seqDesc !== 0) return seqDesc;
+        return String(a.title || '').localeCompare(String(b.title || ''));
+      }
+
       if (sortOrder === 'sequence') {
         const seqDiff = (a.sequence || 0) - (b.sequence || 0);
         if (seqDiff !== 0) return seqDiff;
         return String(a.id || '').localeCompare(String(b.id || ''));
       }
 
-      // Default: Recently Updated (Top) -> updated_at DESC, fallback created_at DESC, fallback sequence DESC
+      // Default: Recently Updated (Top) -> updated_at DESC, fallback created_at DESC, fallback sequence ASC
       const aTime = Date.parse(a.updatedAt || a.createdAt || '') || 0;
       const bTime = Date.parse(b.updatedAt || b.createdAt || '') || 0;
       if (bTime !== aTime) return bTime - aTime;
-      const seqDesc = (b.sequence || 0) - (a.sequence || 0);
-      if (seqDesc !== 0) return seqDesc;
+      const seqDiff = (a.sequence || 0) - (b.sequence || 0);
+      if (seqDiff !== 0) return seqDiff;
       return String(a.title || '').localeCompare(String(b.title || ''));
     });
   }, [trackLessons, searchTerm, statusFilter, sortOrder]);
@@ -1216,7 +1237,7 @@ export default function LessonManagementTab({ theme = 'light' }: LessonManagemen
       }
 
       if (isDraftSave) {
-        showToast('success', 'Lesson saved as draft — you can resume anytime.');
+        showToast('success', 'Lesson saved as draft and pinned to the top — you can resume anytime.');
       } else {
         showToast(
           'success',
@@ -1263,11 +1284,23 @@ export default function LessonManagementTab({ theme = 'light' }: LessonManagemen
       await lessonApi.updateStatus(lesson.id, nextStatus);
       const statusMessages: Record<LessonStatus, string> = {
         published: `Lesson "${lesson.title}" is now published and visible to students.`,
-        draft: `Lesson "${lesson.title}" moved to Draft (Paused).`,
+        draft: `Lesson "${lesson.title}" saved as draft and pinned to the top.`,
         archived: `Lesson "${lesson.title}" has been archived.`
       };
       showToast('success', statusMessages[nextStatus]);
-      fetchLessons();
+      await fetchLessons();
+      if (nextStatus === 'draft') {
+        setHighlightedLesson({ id: lesson.id, status: 'draft' });
+        if (lessonHighlightTimerRef.current) {
+          window.clearTimeout(lessonHighlightTimerRef.current);
+        }
+        lessonHighlightTimerRef.current = window.setTimeout(() => {
+          setHighlightedLesson(curr => (curr?.id === lesson.id ? null : curr));
+        }, 2200);
+        requestAnimationFrame(() => {
+          tableContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
     } catch (err: any) {
       showToast('error', err.message || 'Failed to update lesson status.');
     }
@@ -1319,12 +1352,18 @@ export default function LessonManagementTab({ theme = 'light' }: LessonManagemen
   };
 
   const handleMoveSequence = async (lesson: ManagedLesson, direction: 'up' | 'down') => {
-    const currentIndex = filteredLessons.findIndex(l => l.id === lesson.id);
+    const lessonStatus = normalizeLessonStatus(lesson.status);
+    // Keep sequence reordering scoped to lessons of the same status sorted by sequence ASC
+    // so pinned drafts at the top never collide with published lesson ordering.
+    const sameStatusLessons = [...trackLessons]
+      .filter(l => normalizeLessonStatus(l.status) === lessonStatus)
+      .sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+    const currentIndex = sameStatusLessons.findIndex(l => l.id === lesson.id);
     if (currentIndex === -1) return;
     const targetIndex = direction === 'up' ? currentIndex - 1 : currentIndex + 1;
-    if (targetIndex < 0 || targetIndex >= filteredLessons.length) return;
+    if (targetIndex < 0 || targetIndex >= sameStatusLessons.length) return;
 
-    const targetLesson = filteredLessons[targetIndex];
+    const targetLesson = sameStatusLessons[targetIndex];
     try {
       await Promise.all([
         lessonApi.update(lesson.id, { sequence: targetLesson.sequence }),
@@ -1652,17 +1691,23 @@ export default function LessonManagementTab({ theme = 'light' }: LessonManagemen
 
                   const isSwing = isSwingLessonItem(lesson);
                   const displaySeq = isSwing && lesson.sequence > 12 ? lesson.sequence - 12 : lesson.sequence;
+                  const rowStatus = normalizeLessonStatus(lesson.status);
+                  const isDraftRow = rowStatus === 'draft';
                   const isHighlighted = highlightedLesson?.id === lesson.id;
-                  const highlightClass = isHighlighted
+                  const rowToneClass = isHighlighted
                     ? highlightedLesson.status === 'draft'
-                      ? 'bg-amber-50/90 dark:bg-amber-950/40 ring-1 ring-inset ring-amber-300 dark:ring-amber-700'
+                      ? 'border-l-4 border-l-amber-500 bg-amber-100/80 dark:bg-amber-950/50 ring-1 ring-inset ring-amber-300 dark:ring-amber-700'
                       : 'bg-emerald-50/90 dark:bg-emerald-950/40 ring-1 ring-inset ring-emerald-300 dark:ring-emerald-700'
+                    : isDraftRow
+                    ? isDark
+                      ? 'border-l-4 border-l-amber-500 bg-amber-950/20 hover:bg-amber-950/35'
+                      : 'border-l-4 border-l-amber-400 bg-amber-50/45 hover:bg-amber-50/80'
                     : isDark
                     ? 'hover:bg-slate-800/40'
                     : 'hover:bg-slate-50/70';
 
                   return (
-                    <tr key={lesson.id} className={`transition-colors duration-700 ${highlightClass}`}>
+                    <tr key={lesson.id} className={`transition-colors duration-700 ${rowToneClass}`}>
                       {/* Sequence with Move Up/Down */}
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center gap-1">
