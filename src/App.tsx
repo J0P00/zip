@@ -1166,7 +1166,7 @@ export default function App() {
       })
       .catch((error: any) => {
         if (!cancelled) {
-          console.warn('Unable to load current student dashboard progress:', {
+          console.error('Unable to load current student dashboard progress:', {
             endpoint: error?.endpoint || `/api/student-results/${encodeURIComponent(studentId)}`,
             status: error?.status ?? (error?.name === 'TypeError' ? 'Network/CORS Error' : 'Unknown'),
             message: error?.message,

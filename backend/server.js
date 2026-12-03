@@ -1744,9 +1744,11 @@ const initializeDatabase = async () => {
           objectives JSONB NOT NULL DEFAULT '[]'::jsonb,
           content JSONB NOT NULL DEFAULT '[]'::jsonb,
           code_example TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'published',
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+        ALTER TABLE swing_lessons ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'published';
 
         CREATE TABLE IF NOT EXISTS swing_videos (
           id TEXT PRIMARY KEY,
@@ -7591,7 +7593,7 @@ app.get("/api/student-results/:studentId", requireAuth, requireRole(["teacher", 
                                     WHERE ${studentTextMatchSql("student_id", 1, 2, 3)}
                                         AND exercise_id IN (SELECT id FROM swing_programming_exercises WHERE lesson_id = sl.id)
                                 ) ss ON TRUE
-                                WHERE LOWER(COALESCE(l.status, sl.status, 'published')) = 'published'
+                                WHERE LOWER(COALESCE(l.status, 'published')) = 'published'
                                 ORDER BY sl.sequence, sl.title
                         `, [dbStudentId, targetUserId, targetEmail])
         ]);

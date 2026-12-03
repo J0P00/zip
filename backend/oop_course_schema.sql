@@ -847,6 +847,7 @@ CREATE TABLE IF NOT EXISTS swing_lessons (
   objectives JSONB NOT NULL DEFAULT '[]'::jsonb,
   content JSONB NOT NULL DEFAULT '[]'::jsonb,
   code_example TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'published',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
